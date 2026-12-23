@@ -21,6 +21,7 @@ import {
   createCatalogClient,
   createFlags,
   createSalesClient,
+  createStockClient,
 } from './infrastructure/platform-clients.js';
 
 const config = loadIntelConfig();
@@ -65,6 +66,7 @@ const server = buildApp({
     }),
     fixtures: createFixturesProvider(config.FIXTURES_URL),
     readSales: createSalesClient(apiOf(config.REPORTS_URL)),
+    readStock: createStockClient(apiOf(config.INVENTORY_URL)),
     draftEvent: createAgendaClient(apiOf(config.CONTENT_URL)),
   }),
   drafts: createDraftsService({

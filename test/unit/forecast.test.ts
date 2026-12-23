@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { forecastDays, forecastItems, type DaySales } from '../../src/domain/forecast.js';
-import { addDays, madridDay } from '../../src/domain/madrid-day.js';
+import { addDays, madridDay, weekOf } from '../../src/domain/madrid-day.js';
 
 const SATURDAY = '2026-12-26';
 const sale = (day: string, qty: number, variant_id = 'pulpo', name = 'Pulpo'): DaySales => ({
@@ -24,6 +24,13 @@ describe('madrid days', () => {
   });
 });
 
+describe('weekOf', () => {
+  it.each(['2026-12-21', '2026-12-24', '2026-12-27'])('goes from Monday to Sunday for %s', (day) => {
+    const week = weekOf(day);
+    expect([week.length, week[0], week[6]]).toEqual([7, '2026-12-21', '2026-12-27']);
+  });
+});
+
 describe('forecastItems', () => {
   it('learns from the same weekday of the 8 weeks before', () => {
     const days = forecastDays(SATURDAY);
@@ -34,7 +41,9 @@ describe('forecastItems', () => {
 
   it('averages the weekday and leaves other days out', () => {
     const sales = [...eightWeeks, sale('2026-12-20', 500), sale('2026-10-24', 500)];
-    expect(forecastItems(SATURDAY, sales, null, false)).toEqual([{ variant_id: 'pulpo', name: 'Pulpo', qty: 10 }]);
+    expect(forecastItems(SATURDAY, sales, null, false)).toEqual([
+      { variant_id: 'pulpo', name: 'Pulpo', qty: 10, high_qty: 10 },
+    ]);
   });
 
   it('lowers it with rain, raises it with a match and combines both', () => {
@@ -47,9 +56,21 @@ describe('forecastItems', () => {
   it('counts only the weeks that had sales, so a new or closed bar is not halved', () => {
     const sales = [sale('2026-12-19', 6), sale('2026-12-12', 4, 'tortilla', 'Tortilla')];
     expect(forecastItems(SATURDAY, sales, null, false)).toEqual([
-      { variant_id: 'pulpo', name: 'Pulpo', qty: 3 },
-      { variant_id: 'tortilla', name: 'Tortilla', qty: 2 },
+      { variant_id: 'pulpo', name: 'Pulpo', qty: 3, high_qty: 6 },
+      { variant_id: 'tortilla', name: 'Tortilla', qty: 2, high_qty: 4 },
     ]);
+  });
+
+  it('reads the busy day between the two highest weeks, with the same rain and match', () => {
+    const sales = forecastDays(SATURDAY).map((day, week) => sale(day, week + 1));
+    expect(forecastItems(SATURDAY, sales, null, false)[0]).toMatchObject({ qty: 5, high_qty: 8 });
+    expect(forecastItems(SATURDAY, sales, null, true)[0]).toMatchObject({ qty: 6, high_qty: 10 });
+  });
+
+  it('counts a week without the dish as zero and never goes under the average', () => {
+    const sales = [sale('2026-12-19', 1), sale('2026-12-12', 9, 'tortilla', 'Tortilla')];
+    const pulpo = forecastItems(SATURDAY, sales, null, false).find((item) => item.name === 'Pulpo');
+    expect(pulpo).toMatchObject({ qty: 1, high_qty: 1 });
   });
 
   it('orders the same quantity by name and ignores returns', () => {

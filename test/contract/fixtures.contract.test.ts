@@ -13,7 +13,7 @@ afterAll(() => wiremock.stop());
 describe('fixtures contract against the mock', () => {
   it('reads the coming matches', async () => {
     const [match] = await createFixturesProvider(wiremock.url).matches();
-    expect(match).toMatchObject({ competition: 'LaLiga', home: 'Celta', away: 'Deportivo' });
+    expect(match).toMatchObject({ competition: 'LaLiga EA Sports', home: 'Celta', away: 'Deportivo' });
     expect(match?.kickoff.slice(0, 10)).toBe(addDays(madridDay(new Date()), 1));
   });
 

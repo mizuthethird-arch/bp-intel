@@ -5,6 +5,7 @@ import {
   createCatalogClient,
   createFlags,
   createSalesClient,
+  createStockClient,
 } from '../../src/infrastructure/platform-clients.js';
 import { startHttpServer } from '../http-server.js';
 
@@ -38,6 +39,20 @@ describe('sales client', () => {
   it('is ServiceUnavailable when reports refuses', async () => {
     const server = await startHttpServer(() => ({ status: 403, body: {} }));
     await expect(createSalesClient(apiOf(server.url))('a', 'b')).rejects.toBeInstanceOf(ServiceUnavailable);
+    await server.close();
+  });
+});
+
+describe('stock client', () => {
+  it('reads the recipes and the quantity of each stock item', async () => {
+    const line = { variant_id: 'v1', stock_item_id: 'i1', quantity_milli: 250_000 };
+    const item = { id: 'i1', name: 'Pulpo', unit: 'g', on_hand_milli: -5, tracking: true };
+    const server = await startHttpServer(({ url }) => ({
+      status: 200,
+      body: url === '/internal/recipes' ? { lines: [line] } : { items: [{ ...item, supplier: null }] },
+    }));
+    expect(await createStockClient(apiOf(server.url))()).toEqual({ recipes: [line], items: [item] });
+    expect(server.seen.map((call) => call.authorization)).toEqual(Array(2).fill('Bearer token-recipes.read'));
     await server.close();
   });
 });

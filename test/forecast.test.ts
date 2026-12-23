@@ -1,9 +1,10 @@
 import { runMigrations } from '@barpraza/service-kit';
-import { startMysql, type MysqlHandle, type TestDatabase } from '@barpraza/testing';
+import { expectMatchesOpenApi, startMysql, type MysqlHandle, type TestDatabase } from '@barpraza/testing';
 import type { RowDataPacket } from 'mysql2';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { forecastDays } from '../src/domain/forecast.js';
+import type { Stock } from '../src/domain/prep-stock.js';
 import { ServiceUnavailable } from '../src/infrastructure/internal-api.js';
 import type { EventDraft } from '../src/infrastructure/platform-clients.js';
 import type { Match } from '../src/ports/providers.js';
@@ -14,13 +15,19 @@ const TOMORROW = '2026-12-26';
 const sales = forecastDays(TOMORROW).map((day) => ({ day, variant_id: 'v1', name: 'Pulpo', qty: 10 }));
 const match = (over: Partial<Match> = {}): Match => ({
   id: 'm1',
-  competition: 'LaLiga',
+  competition: 'LaLiga EA Sports',
   home: 'Celta',
   away: 'Deportivo',
   kickoff: '2026-12-26T21:00:00+01:00',
   ...over,
 });
 const rainy = { day: TOMORROW, rain_probability: 80, temp_min_c: 9, temp_max_c: 15 };
+
+const stock: Stock = {
+  recipes: [{ variant_id: 'v1', stock_item_id: 'i1', quantity_milli: 250_000 }],
+  items: [{ id: 'i1', name: 'Pulpo', unit: 'g', on_hand_milli: 1_000_000, tracking: true }],
+};
+const FOLLOW_ALL = { competition: null, draft_events: true };
 
 let mysql: MysqlHandle;
 let db: TestDatabase;
@@ -40,7 +47,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   drafted = [];
-  for (const table of ['weather_snapshots', 'fixture_feeds', 'demand_forecasts', 'outbox']) {
+  for (const table of ['weather_snapshots', 'fixture_feeds', 'fixture_settings', 'demand_forecasts', 'outbox']) {
     await db.pool.query(`DELETE FROM ${table}`);
   }
 });
@@ -51,6 +58,7 @@ const app = (fakes: Fakes = {}) =>
     weather: { forecast: () => Promise.resolve([rainy]) },
     fixtures: { matches: () => Promise.resolve([match()]) },
     readSales: () => Promise.resolve(sales),
+    readStock: () => Promise.resolve(stock),
     draftEvent: (draft) => {
       drafted.push(draft);
       return Promise.resolve(true);
@@ -63,11 +71,11 @@ const runJob = async (name: string, fakes?: Fakes, scope = 'jobs.run') =>
     .post(`/internal/jobs/${name}`)
     .set('Authorization', `Bearer ${await identity.signService(scope)}`);
 
-const follow = async (teams: unknown) =>
+const follow = async (teams: unknown, settings: object = {}) =>
   request(app())
     .put('/api/v1/fixture-feeds')
     .set(await staffHeaders(identity, ['content.manage']))
-    .send({ teams });
+    .send({ teams, ...settings });
 
 async function published(): Promise<unknown[]> {
   const [rows] = await db.pool.query<RowDataPacket[]>("SELECT payload FROM outbox WHERE type = 'forecast.updated'");
@@ -76,12 +84,15 @@ async function published(): Promise<unknown[]> {
 
 describe('followed teams', () => {
   it('replaces the list, without repeated names, and audits it', async () => {
-    expect((await follow(['Deportivo', 'Celta', 'celta'])).body).toEqual({ teams: ['Celta', 'Deportivo'] });
-    expect((await follow(['Celta'])).body).toEqual({ teams: ['Celta'] });
+    expect((await follow(['Deportivo', 'Celta', 'celta'])).body).toEqual({
+      teams: ['Celta', 'Deportivo'],
+      ...FOLLOW_ALL,
+    });
+    expect((await follow(['Celta'])).body).toEqual({ teams: ['Celta'], ...FOLLOW_ALL });
     const read = await request(app())
       .get('/api/v1/fixture-feeds')
       .set(await staffHeaders(identity, ['content.manage']));
-    expect(read.body).toEqual({ teams: ['Celta'] });
+    expect(read.body).toEqual({ teams: ['Celta'], ...FOLLOW_ALL });
     const [audits] = await db.pool.query<RowDataPacket[]>("SELECT id FROM outbox WHERE type LIKE 'audit%'");
     expect(audits).toHaveLength(2);
   });
@@ -92,6 +103,16 @@ describe('followed teams', () => {
       expect((await follow(teams)).status).toBe(422);
     },
   );
+
+  it('keeps the competition and the agenda switch, and starts with every competition', async () => {
+    const headers = await staffHeaders(identity, ['content.manage']);
+    const read = () => request(app()).get('/api/v1/fixture-feeds').set(headers);
+    expect((await read()).body).toEqual({ teams: [], ...FOLLOW_ALL });
+    const settings = { competition: 'LaLiga Hypermotion', draft_events: false };
+    expectMatchesOpenApi(await follow(['Lugo'], settings), 'intel', 'putFixtureFeeds');
+    expect((await read()).body).toEqual({ teams: ['Lugo'], ...settings });
+    expect((await follow(['Lugo'], { competition: 'Copa' })).status).toBe(422);
+  });
 
   it('refuses a change without the CSRF token', async () => {
     const { Cookie } = await staffHeaders(identity, ['content.manage']);
@@ -140,7 +161,7 @@ describe('forecast job', () => {
         source_ref: 'fixture:m1',
         title: 'Celta - Deportivo',
         category: 'football',
-        description: 'LaLiga',
+        description: 'LaLiga EA Sports',
         starts_at: '2026-12-26T20:00:00.000Z',
       },
     ]);
@@ -189,6 +210,16 @@ describe('forecast job', () => {
     expect(answer.body).toMatchObject({ matches: 1 });
   });
 
+  it('counts only the chosen competition, and drafts nothing with the switch off', async () => {
+    await follow(['Celta'], { competition: 'Primera Federación' });
+    await runJob('forecast');
+    expect(await published()).toEqual([expect.objectContaining({ matches: [] })]);
+    await follow(['Celta'], { draft_events: false });
+    expect((await runJob('forecast')).body).toMatchObject({ matches: 0, fixtures: 'ok' });
+    expect((await published())[1]).toMatchObject({ matches: ['Celta - Deportivo'] });
+    expect(drafted).toEqual([]);
+  });
+
   it('answers 502 and stores nothing when the sales cannot be read', async () => {
     const down = await runJob('forecast', { readSales: () => Promise.reject(new ServiceUnavailable('down')) });
     expect([down.status, down.body.error.code]).toEqual([502, 'sales_unavailable']);
@@ -208,5 +239,71 @@ describe('forecast job', () => {
       .set('Cookie', 'a=1')
       .set('Authorization', `Bearer ${await identity.signService('jobs.run')}`);
     expect(browser.status).toBe(403);
+  });
+});
+
+describe('the forecast of the panel', () => {
+  const read = async (fakes?: Fakes) =>
+    request(app(fakes))
+      .get('/api/v1/forecast')
+      .set(await staffHeaders(identity, ['reports.view']));
+  const recalculate = async (fakes?: Fakes) =>
+    request(app(fakes))
+      .post('/api/v1/forecast/recalculate')
+      .set(await staffHeaders(identity, ['reports.view']));
+
+  it('is empty until it is made', async () => {
+    const answer = await read();
+    expectMatchesOpenApi(answer, 'intel', 'getForecast');
+    expect(answer.body).toEqual({ generated_at: null, week: [], day: TOMORROW, items: [] });
+  });
+
+  it('reads the weather again and answers the week and the prep list with the stock', async () => {
+    await follow(['Celta']);
+    const answer = await recalculate();
+    expectMatchesOpenApi(answer, 'intel', 'postForecastRecalculate');
+    const { day, ...weather } = rainy;
+    expect(answer.body.generated_at).toBe(NOW.toISOString());
+    expect(answer.body.week).toHaveLength(7);
+    expect(answer.body.week[0]).toEqual({ day: '2026-12-21', qty: 0, weather: null, matches: [] });
+    expect(answer.body.week[5]).toEqual({ day, qty: 12, weather, matches: ['Celta - Deportivo'] });
+    expect(answer.body.items).toEqual([
+      {
+        variant_id: 'v1',
+        name: 'Pulpo',
+        qty: 12,
+        high_qty: 12,
+        stock_qty: 4,
+        missing: { name: 'Pulpo', unit: 'g', quantity_milli: 2_000_000 },
+      },
+    ]);
+    expect((await read()).body).toEqual(answer.body);
+  });
+
+  it('learns from full days only', async () => {
+    const asked: string[][] = [];
+    const readSales = (from: string, to: string) => {
+      asked.push([from, to]);
+      return Promise.resolve([]);
+    };
+    await recalculate({ readSales });
+    expect(asked).toEqual([['2026-10-26', '2026-12-24']]);
+  });
+
+  it('answers without the stock when it cannot be read', async () => {
+    await recalculate();
+    const answer = await read({ readStock: () => Promise.reject(new ServiceUnavailable('down')) });
+    expect(answer.body.items[0]).toMatchObject({ qty: 9, stock_qty: null, missing: null });
+  });
+
+  it('answers 502 when the sales cannot be read and 409 while its flag is off', async () => {
+    const down = await recalculate({ readSales: () => Promise.reject(new ServiceUnavailable('down')) });
+    expect([down.status, down.body.error.code]).toEqual([502, 'sales_unavailable']);
+    expect((await recalculate({ isEnabled: () => Promise.resolve(false) })).status).toBe(409);
+  });
+
+  it('refuses to recalculate without the CSRF token', async () => {
+    const { Cookie } = await staffHeaders(identity, ['reports.view']);
+    expect((await request(app()).post('/api/v1/forecast/recalculate').set({ Cookie })).status).toBe(403);
   });
 });

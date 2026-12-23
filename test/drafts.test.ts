@@ -70,13 +70,16 @@ describe('drafting a text', () => {
       source_text: 'Pulpo con cachelos',
       text: 'Polbo con cachelos',
       status: 'draft',
+      tone: 'friendly',
+      decided_by_name: null,
+      decided_at: null,
     });
     expect(written).toEqual([]);
     const [rows] = await db.pool.query<RowDataPacket[]>(
       'SELECT prompt_version, model, tokens, status, created_by FROM ai_generations',
     );
     expect(rows).toEqual([
-      { prompt_version: 'v1', model: 'test-model', tokens: 600, status: 'draft', created_by: STAFF_ID },
+      { prompt_version: 'v2', model: 'test-model', tokens: 600, status: 'draft', created_by: STAFF_ID },
     ]);
   });
 
@@ -106,6 +109,7 @@ describe('drafting a text', () => {
     { kind: 'caption', product_id: 'p1', locale: 'gl' },
     { kind: 'poem', product_id: 'p1' },
     { kind: 'translation', product_id: 'p1', locale: 'es' },
+    { ...TRANSLATION, tone: 'angry' },
     { ...TRANSLATION, prompt: 'do something else' },
   ])('refuses the body %j', async (body) => {
     expect((await post('', body)).status).toBe(422);
@@ -148,7 +152,7 @@ describe('accepting a draft', () => {
     const answer = await post(`/${id}/accept`, { text: ' Polbo da casa ' });
     expectMatchesOpenApi(answer, 'intel', 'postAiDraftsByIdAccept');
     expect(answer.status).toBe(200);
-    expect(answer.body).toMatchObject({ id, text: 'Polbo da casa', status: 'accepted' });
+    expect(answer.body).toMatchObject({ id, text: 'Polbo da casa', status: 'accepted', decided_by_name: 'Uxía Test' });
     expect(written).toEqual([
       {
         id: 'p1',
@@ -188,5 +192,64 @@ describe('accepting a draft', () => {
     const id = await newDraft();
     expect((await post(`/${id}/accept`, { text: 'Polbo' }, {}, { venue_id: 'other' })).status).toBe(404);
     expect((await post(`/${id}/accept`, { text: '  ' })).status).toBe(422);
+  });
+});
+
+describe('rejecting a draft', () => {
+  it('keeps the reason and who rejected it, and the menu does not change', async () => {
+    const id = await newDraft();
+    const answer = await post(`/${id}/reject`, { reason: ' Muy largo ' });
+    expectMatchesOpenApi(answer, 'intel', 'postAiDraftsByIdReject');
+    expect(answer.body).toMatchObject({
+      id,
+      status: 'rejected',
+      text: 'Polbo con cachelos',
+      reject_reason: 'Muy largo',
+      decided_by_name: 'Uxía Test',
+    });
+    expect(written).toEqual([]);
+    const [audits] = await db.pool.query<RowDataPacket[]>("SELECT id FROM outbox WHERE type LIKE 'audit%'");
+    expect(audits).toHaveLength(1);
+  });
+
+  it('takes no reason, but not an empty one', async () => {
+    const id = await newDraft();
+    expect((await post(`/${id}/reject`, { reason: '' })).status).toBe(422);
+    expect((await post(`/${id}/reject`, {})).body).toMatchObject({ status: 'rejected', reject_reason: null });
+  });
+
+  it('decides a draft once', async () => {
+    const rejected = await newDraft();
+    await post(`/${rejected}/reject`, {});
+    const accept = await post(`/${rejected}/accept`, { text: 'Polbo' });
+    expect([accept.status, accept.body.error.code]).toEqual([409, 'already_rejected']);
+    expect(written).toEqual([]);
+    const accepted = await newDraft({ kind: 'caption', product_id: 'p1' });
+    await post(`/${accepted}/accept`, { text: 'Hoy pulpo' });
+    const reject = await post(`/${accepted}/reject`, {});
+    expect([reject.status, reject.body.error.code]).toEqual([409, 'already_accepted']);
+  });
+
+  it('refuses an unknown draft and the draft of another venue', async () => {
+    expect((await post('/nope/reject', {})).status).toBe(404);
+    expect((await post(`/${await newDraft()}/reject`, {}, {}, { venue_id: 'other' })).status).toBe(404);
+  });
+});
+
+describe('the list of drafts', () => {
+  const list = async (venue?: string) =>
+    request(testApp(identity.auth, db.pool))
+      .get('/api/v1/ai/drafts')
+      .set(await staffHeaders(identity, ['catalog.manage'], venue ? { venue_id: venue } : {}));
+
+  it('shows the newest first, only of the venue', async () => {
+    const at = (minute: number) => ({ now: () => new Date(Date.UTC(2026, 11, 23, 10, minute)) });
+    const first = await post('', { kind: 'caption', product_id: 'p1', tone: 'formal' }, at(1));
+    const second = await post('', { kind: 'description', product_id: 'p1' }, { ...at(2), dailyTokens: 10_000 });
+    const answer = await list();
+    expectMatchesOpenApi(answer, 'intel', 'getAiDrafts');
+    expect(answer.body.items).toEqual([second.body, first.body]);
+    expect(first.body.tone).toBe('formal');
+    expect((await list('other')).body.items).toEqual([]);
   });
 });
