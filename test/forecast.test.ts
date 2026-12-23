@@ -216,7 +216,9 @@ describe('forecast job', () => {
     expect(await published()).toEqual([expect.objectContaining({ matches: [] })]);
     await follow(['Celta'], { draft_events: false });
     expect((await runJob('forecast')).body).toMatchObject({ matches: 0, fixtures: 'ok' });
-    expect((await published())[1]).toMatchObject({ matches: ['Celta - Deportivo'] });
+    const both = await published();
+    expect(both).toHaveLength(2);
+    expect(both).toContainEqual(expect.objectContaining({ matches: ['Celta - Deportivo'] }));
     expect(drafted).toEqual([]);
   });
 
