@@ -1,0 +1,25 @@
+{
+  "name": "Fixtures unknown competition",
+  "priority": 1,
+  "request": {
+    "method": "GET",
+    "urlPath": "/fixtures/matches",
+    "queryParameters": {
+      "competition": {
+        "equalTo": "error-case"
+      }
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "error": "competition_not_found"
+    }
+  },
+  "metadata": {
+    "note": "Placeholder shape: replace from the partner documentation when the adapter task starts"
+  }
+}

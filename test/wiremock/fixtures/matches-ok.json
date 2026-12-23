@@ -1,0 +1,29 @@
+{
+  "name": "Fixtures list matches",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/fixtures/matches"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "matches": [
+        {
+          "id": "dev-match-{{now offset='1 days' timezone='Europe/Madrid' format='yyyy-MM-dd'}}",
+          "competition": "LaLiga",
+          "home": "Celta",
+          "away": "Deportivo",
+          "kickoff": "{{now offset='1 days' timezone='Europe/Madrid' format='yyyy-MM-dd'}}T21:00:00+01:00"
+        }
+      ]
+    },
+    "transformers": ["response-template"]
+  },
+  "metadata": {
+    "note": "Placeholder shape: replace from the partner documentation when the adapter task starts"
+  }
+}
