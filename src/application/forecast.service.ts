@@ -1,18 +1,24 @@
 import { withTransaction, type DbPool } from '@barpraza/service-kit';
 import type { Logger } from 'pino';
-import { forecastDays, forecastItems, type DaySales } from '../domain/forecast.js';
-import { addDays, madridDay } from '../domain/madrid-day.js';
+import { forecastItems, type DaySales, type ForecastDay } from '../domain/forecast.js';
+import { addDays, madridDay, weekOf } from '../domain/madrid-day.js';
+import { withStock, type PrepItem, type Stock } from '../domain/prep-stock.js';
 import type { EventDraft } from '../infrastructure/platform-clients.js';
 import {
-  findWeather,
+  findForecast,
   listTeams,
+  readFixtureSettings,
+  readWeather,
   replaceTeams,
+  saveFixtureSettings,
   saveForecast,
   saveWeather,
+  type FixtureSettings,
 } from '../infrastructure/forecast.repository.js';
 import type { FixturesProvider, Match, WeatherProvider } from '../ports/providers.js';
 import { audit, outboxOf, type Actor } from './actor.js';
 
+const LEARNED_DAYS = 56;
 const WEATHER_FRESH_MS = 36 * 60 * 60 * 1000;
 
 export interface ForecastDeps {
@@ -22,8 +28,18 @@ export interface ForecastDeps {
   weather: WeatherProvider;
   fixtures: FixturesProvider;
   readSales: (from: string, to: string) => Promise<DaySales[]>;
+  readStock: () => Promise<Stock>;
   draftEvent: (draft: EventDraft) => Promise<boolean>;
   now: () => Date;
+}
+
+export type FollowedTeams = FixtureSettings & { teams: string[] };
+
+export interface ForecastView {
+  generated_at: string | null;
+  week: ForecastDay[];
+  day: string;
+  items: PrepItem[];
 }
 
 const titleOf = (match: Match): string => `${match.home} - ${match.away}`;
@@ -34,7 +50,7 @@ export function createForecastService(deps: ForecastDeps) {
   const { pool, logger, venueId, now } = deps;
 
   /** The coming matches of the followed teams, or null when the provider fails. */
-  async function followedMatches(): Promise<Match[] | null> {
+  async function followedMatches(competition: string | null): Promise<Match[] | null> {
     const teams = await listTeams(pool, venueId);
     if (teams.length === 0) return [];
     try {
@@ -42,6 +58,7 @@ export function createForecastService(deps: ForecastDeps) {
       return matches.filter(
         (match) =>
           Date.parse(match.kickoff) > now().getTime() &&
+          (competition === null || match.competition === competition) &&
           teams.some((team) => sameTeam(team, match.home) || sameTeam(team, match.away)),
       );
     } catch (error) {
@@ -70,19 +87,28 @@ export function createForecastService(deps: ForecastDeps) {
     return created;
   }
 
-  return {
-    teams: (): Promise<string[]> => listTeams(pool, venueId),
+  const stockNow = (): Promise<Stock | null> =>
+    deps.readStock().catch((error: unknown) => {
+      logger.warn({ err: error }, 'the stock cannot be read');
+      return null;
+    });
 
-    async followTeams(actor: Actor, teams: string[]): Promise<string[]> {
+  return {
+    async teams(): Promise<FollowedTeams> {
+      return { teams: await listTeams(pool, venueId), ...(await readFixtureSettings(pool, venueId)) };
+    },
+
+    async followTeams(actor: Actor, { teams, ...settings }: FollowedTeams): Promise<FollowedTeams> {
       return withTransaction(pool, async (tx) => {
         await replaceTeams(tx, venueId, teams);
+        await saveFixtureSettings(tx, venueId, settings);
         await audit(tx, actor, {
           action: 'intel.teams_followed',
           entity: 'fixture_feed',
           entityId: venueId,
           data: { teams: teams.join(', ').slice(0, 500) },
         });
-        return listTeams(tx, venueId);
+        return { teams: await listTeams(tx, venueId), ...settings };
       });
     },
 
@@ -97,29 +123,57 @@ export function createForecastService(deps: ForecastDeps) {
       }
     },
 
-    async forecastTomorrow() {
+    /** The stored forecast of tomorrow, compared with the stock of now. */
+    async view(): Promise<ForecastView> {
       const day = addDays(madridDay(now()), 1);
-      const days = forecastDays(day);
-      const sales = await deps.readSales(String(days.at(-1)), String(days[0]));
-      const weather = await findWeather(pool, venueId, day, new Date(now().getTime() - WEATHER_FRESH_MS));
-      const matches = await followedMatches();
-      const ofTheDay = (matches ?? []).filter((match) => madridDay(new Date(match.kickoff)) === day).map(titleOf);
-      const forecast = {
+      const forecast = await findForecast(pool, venueId, day);
+      if (!forecast) return { generated_at: null, week: [], day, items: [] };
+      const stock = await stockNow();
+      return {
+        generated_at: forecast.created_at.toISOString(),
+        week: forecast.week,
         day,
-        weather,
-        matches: ofTheDay,
-        items: forecastItems(day, sales, weather, ofTheDay.length > 0),
+        items: forecast.items.map((item) => withStock(item, stock)),
       };
+    },
+
+    async forecastTomorrow() {
+      const today = madridDay(now());
+      const day = addDays(today, 1);
+      const days = weekOf(day);
+      const sales = await deps.readSales(addDays(String(days[0]), -LEARNED_DAYS), addDays(today, -1));
+      const weatherByDay = await readWeather(pool, venueId, days, new Date(now().getTime() - WEATHER_FRESH_MS));
+      const settings = await readFixtureSettings(pool, venueId);
+      const matches = await followedMatches(settings.competition);
+      const forecasts = days.map((date) => {
+        const weather = weatherByDay.get(date) ?? null;
+        const ofTheDay = (matches ?? []).filter((match) => madridDay(new Date(match.kickoff)) === date).map(titleOf);
+        return {
+          day: date,
+          weather,
+          matches: ofTheDay,
+          items: forecastItems(date, sales, weather, ofTheDay.length > 0),
+        };
+      });
+      const forecast = forecasts[days.indexOf(day)] as (typeof forecasts)[number];
+      const week = forecasts.map(({ items, ...rest }) => ({
+        ...rest,
+        qty: items.reduce((total, item) => total + item.qty, 0),
+      }));
+      const { weather } = forecast;
       await withTransaction(pool, async (tx) => {
-        await saveForecast(tx, venueId, forecast, now());
-        await outboxOf(venueId).enqueue(tx, 'forecast.updated', forecast);
+        await saveForecast(tx, venueId, { ...forecast, week }, now());
+        await outboxOf(venueId).enqueue(tx, 'forecast.updated', {
+          ...forecast,
+          items: forecast.items.map(({ variant_id, name, qty }) => ({ variant_id, name, qty })),
+        });
       });
       return {
         job: 'forecast',
         day,
         items: forecast.items.length,
         weather_used: weather !== null,
-        matches: await draftMatches(matches ?? []),
+        matches: settings.draft_events ? await draftMatches(matches ?? []) : 0,
         fixtures: matches === null ? 'unavailable' : 'ok',
       };
     },

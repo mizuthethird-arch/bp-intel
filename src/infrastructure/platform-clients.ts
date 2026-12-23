@@ -1,10 +1,27 @@
 import { z } from 'zod';
 import type { DaySales } from '../domain/forecast.js';
 import type { Locale } from '../domain/draft-prompt.js';
+import type { Stock } from '../domain/prep-stock.js';
 import { okJson, ServiceUnavailable, type InternalApi } from './internal-api.js';
 
 const salesSchema = z.object({
   items: z.array(z.object({ day: z.string(), variant_id: z.string(), name: z.string(), qty: z.number().int() })),
+});
+const recipesSchema = z.object({
+  lines: z.array(
+    z.object({ variant_id: z.string(), stock_item_id: z.string(), quantity_milli: z.number().int().positive() }),
+  ),
+});
+const stockItemsSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      unit: z.enum(['g', 'ml', 'unit']),
+      on_hand_milli: z.number().int(),
+      tracking: z.boolean(),
+    }),
+  ),
 });
 const productSchema = z.object({ name: z.string(), description: z.string().nullable() });
 const draftSchema = z.object({ created: z.boolean() });
@@ -16,6 +33,17 @@ const FLAGS_TTL_MS = 30_000;
 export function createSalesClient(api: InternalApi) {
   return async (from: string, to: string): Promise<DaySales[]> =>
     salesSchema.parse(await okJson(await api('sales.read', `/internal/item-sales?from=${from}&to=${to}`))).items;
+}
+
+/** Reads from bp-inventory the recipes and the quantity of each stock item. */
+export function createStockClient(api: InternalApi) {
+  return async (): Promise<Stock> => {
+    const [recipes, stock] = await Promise.all([
+      api('recipes.read', '/internal/recipes').then(okJson),
+      api('recipes.read', '/internal/stock-items').then(okJson),
+    ]);
+    return { recipes: recipesSchema.parse(recipes).lines, items: stockItemsSchema.parse(stock).items };
+  };
 }
 
 export interface EventDraft {

@@ -81,6 +81,7 @@ export function testApp(auth: Identity['auth'], pool: DbPool, fakes: Fakes = {})
       weather: { forecast: notUsed },
       fixtures: { matches: notUsed },
       readSales: notUsed,
+      readStock: notUsed,
       draftEvent: notUsed,
       ...fakes,
     }),

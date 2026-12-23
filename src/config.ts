@@ -26,6 +26,7 @@ export function loadIntelConfig(source: EnvSource = process.env) {
       CATALOG_URL: z.url(),
       CONTENT_URL: z.url(),
       REPORTS_URL: z.url(),
+      INVENTORY_URL: z.url(),
       OPS_URL: z.url(),
       IDENTITY_URL: z.url(),
       SERVICE_CLIENT_SECRET: z.string().min(1),

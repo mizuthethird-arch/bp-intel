@@ -15,9 +15,12 @@ const createSchema = z
     kind: z.enum(['description', 'translation', 'caption', 'prep_note']),
     product_id: z.string().min(1).max(36),
     locale: z.enum(['gl', 'en', 'pt']).optional(),
+    tone: z.enum(['friendly', 'formal']).default('friendly'),
   })
   .refine((body) => (body.kind === 'translation') === (body.locale !== undefined));
 const acceptSchema = z.strictObject({ text: z.string().trim().min(1).max(500) });
+
+const rejectSchema = z.strictObject({ reason: z.string().trim().min(1).max(200).optional() });
 
 const REFUSALS: Record<DraftRefusal, [status: number, code: string, message: string]> = {
   not_found: [404, 'not_found', 'Not found'],
@@ -25,6 +28,7 @@ const REFUSALS: Record<DraftRefusal, [status: number, code: string, message: str
   daily_limit: [429, 'ai_daily_limit', 'The limit of the day is reached'],
   unavailable: [503, 'ai_unavailable', 'The text cannot be drafted now'],
   already_accepted: [409, 'already_accepted', 'This draft was already accepted'],
+  already_rejected: [409, 'already_rejected', 'This draft was already rejected'],
 };
 
 export interface DraftRouteDeps {
@@ -35,10 +39,11 @@ export interface DraftRouteDeps {
   isEnabled: IsEnabled;
 }
 
-/** Registers drafting a menu text and accepting it (catalog.manage). */
+/** Registers drafting a menu text, reading the drafts and deciding on them (catalog.manage). */
 export function registerDraftRoutes(app: Express, deps: DraftRouteDeps): void {
   const { drafts, auth, staffCookie } = deps;
-  const guards = [auth.requireStaff('catalog.manage'), requireCsrf(deps.csrf), requireFlag(deps.isEnabled, FLAG)];
+  const manager = auth.requireStaff('catalog.manage');
+  const guards = [manager, requireCsrf(deps.csrf), requireFlag(deps.isEnabled, FLAG)];
 
   const answer = async (res: Response, status: number, result: Promise<DraftView | DraftRefusal>): Promise<void> => {
     try {
@@ -51,6 +56,10 @@ export function registerDraftRoutes(app: Express, deps: DraftRouteDeps): void {
     }
   };
 
+  app.get('/api/v1/ai/drafts', manager, async (req, res) => {
+    res.json({ items: await drafts.list(actorOf(req, res, staffCookie).venueId) });
+  });
+
   app.post('/api/v1/ai/drafts', ...guards, async (req, res) => {
     const body = readBody(req, res, createSchema, 'kind, product_id and, only for a translation, locale');
     if (body === null) return;
@@ -61,5 +70,12 @@ export function registerDraftRoutes(app: Express, deps: DraftRouteDeps): void {
     const body = readBody(req, res, acceptSchema, 'text is 1 to 500 characters');
     if (body === null) return;
     await answer(res, 200, drafts.accept(actorOf(req, res, staffCookie), String(req.params['id']), body.text));
+  });
+
+  app.post('/api/v1/ai/drafts/:id/reject', ...guards, async (req, res) => {
+    const body = readBody(req, res, rejectSchema, 'reason is 1 to 200 characters or left out');
+    if (body === null) return;
+    const reason = body.reason ?? null;
+    await answer(res, 200, drafts.reject(actorOf(req, res, staffCookie), String(req.params['id']), reason));
   });
 }

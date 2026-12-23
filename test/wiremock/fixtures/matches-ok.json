@@ -14,7 +14,7 @@
       "matches": [
         {
           "id": "dev-match-{{now offset='1 days' timezone='Europe/Madrid' format='yyyy-MM-dd'}}",
-          "competition": "LaLiga",
+          "competition": "LaLiga EA Sports",
           "home": "Celta",
           "away": "Deportivo",
           "kickoff": "{{now offset='1 days' timezone='Europe/Madrid' format='yyyy-MM-dd'}}T21:00:00+01:00"
