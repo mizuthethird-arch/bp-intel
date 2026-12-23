@@ -1,0 +1,69 @@
+{
+  "name": "AEMET daily forecast, step 2",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/weather/datos/prediccion-15030"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": [
+      {
+        "origen": {
+          "productor": "Agencia Estatal de Meteorología - AEMET. Gobierno de España",
+          "web": "https://www.aemet.es"
+        },
+        "elaborado": "{{now offset='0 days' timezone='Europe/Madrid' format='yyyy-MM-dd'}}T06:00:00",
+        "nombre": "Ejemplo",
+        "provincia": "A Coruña",
+        "prediccion": {
+          "dia": [
+            {
+              "fecha": "{{now offset='0 days' timezone='Europe/Madrid' format='yyyy-MM-dd'}}T00:00:00",
+              "probPrecipitacion": [
+                {
+                  "value": 20,
+                  "periodo": "00-24"
+                }
+              ],
+              "temperatura": {
+                "maxima": 17,
+                "minima": 10
+              }
+            },
+            {
+              "fecha": "{{now offset='1 days' timezone='Europe/Madrid' format='yyyy-MM-dd'}}T00:00:00",
+              "probPrecipitacion": [
+                {
+                  "value": 80,
+                  "periodo": "00-24"
+                }
+              ],
+              "temperatura": {
+                "maxima": 15,
+                "minima": 9
+              }
+            },
+            {
+              "fecha": "{{now offset='2 days' timezone='Europe/Madrid' format='yyyy-MM-dd'}}T00:00:00",
+              "probPrecipitacion": [
+                {
+                  "value": 10,
+                  "periodo": "00-24"
+                }
+              ],
+              "temperatura": {
+                "maxima": 18,
+                "minima": 11
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "transformers": ["response-template"]
+  }
+}

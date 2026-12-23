@@ -1,0 +1,21 @@
+{
+  "name": "AEMET daily forecast, step 1",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/weather/opendata/api/prediccion/especifica/municipio/diaria/15030"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "descripcion": "exito",
+      "estado": 200,
+      "datos": "{{request.baseUrl}}/weather/datos/prediccion-15030",
+      "metadatos": "{{request.baseUrl}}/weather/datos/metadatos"
+    },
+    "transformers": ["response-template"]
+  }
+}
