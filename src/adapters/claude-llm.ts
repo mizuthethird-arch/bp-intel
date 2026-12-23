@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { LlmClient } from '../ports/providers.js';
 
-const TIMEOUT_MS = 30_000;
+const TIMEOUT_MS = 12_000;
 const MAX_TOKENS = 4000;
 const MAX_TEXT = 500;
 
@@ -13,7 +13,7 @@ export interface ClaudeSettings {
 
 /** The text writer on the Anthropic Messages API. A refusal is answered by the fallback model of the provider. */
 export function createClaudeLlm({ url, apiKey, model }: ClaudeSettings): LlmClient {
-  const client = new Anthropic({ baseURL: url, apiKey, timeout: TIMEOUT_MS, maxRetries: 1 });
+  const client = new Anthropic({ baseURL: url, apiKey, timeout: TIMEOUT_MS, maxRetries: 0 });
   return {
     async complete(prompt) {
       const answer = await client.beta.messages.create({
