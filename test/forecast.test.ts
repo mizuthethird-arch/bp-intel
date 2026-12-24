@@ -282,6 +282,12 @@ describe('the forecast of the panel', () => {
     expect((await read()).body).toEqual(answer.body);
   });
 
+  it('still shows the forecast after midnight, until the 02:00 close', async () => {
+    await runJob('forecast');
+    const lateNight = { now: () => new Date('2026-12-26T00:30:00Z') };
+    expect((await read(lateNight)).body).toMatchObject({ day: TOMORROW, items: [{ variant_id: 'v1' }] });
+  });
+
   it('learns from full days only', async () => {
     const asked: string[][] = [];
     const readSales = (from: string, to: string) => {

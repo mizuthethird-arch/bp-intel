@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { forecastDays, forecastItems, type DaySales } from '../../src/domain/forecast.js';
-import { addDays, madridDay, weekOf } from '../../src/domain/madrid-day.js';
+import { addDays, businessDay, madridDay, weekOf } from '../../src/domain/madrid-day.js';
 
 const SATURDAY = '2026-12-26';
 const sale = (day: string, qty: number, variant_id = 'pulpo', name = 'Pulpo'): DaySales => ({
@@ -16,6 +16,17 @@ describe('madrid days', () => {
   it('uses the Madrid calendar in winter and in summer', () => {
     expect(madridDay(new Date('2026-12-22T23:30:00Z'))).toBe('2026-12-23');
     expect(madridDay(new Date('2026-07-01T22:30:00Z'))).toBe('2026-07-02');
+  });
+
+  it.each([
+    ['2026-12-24T00:59:59Z', '2026-12-23'],
+    ['2026-12-24T01:00:00Z', '2026-12-24'],
+    ['2026-07-01T23:59:59Z', '2026-07-01'],
+    ['2026-07-02T00:00:00Z', '2026-07-02'],
+    ['2027-03-28T00:59:59Z', '2027-03-27'],
+    ['2027-03-28T01:00:00Z', '2027-03-28'],
+  ])('counts the night until the 02:00 close as the day before: %s', (at, day) => {
+    expect(businessDay(new Date(at))).toBe(day);
   });
 
   it('adds days over a clock change and over the end of the year', () => {

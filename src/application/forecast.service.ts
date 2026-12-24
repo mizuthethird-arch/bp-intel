@@ -1,7 +1,7 @@
 import { withTransaction, type DbPool } from '@barpraza/service-kit';
 import type { Logger } from 'pino';
 import { forecastItems, type DaySales, type ForecastDay } from '../domain/forecast.js';
-import { addDays, madridDay, weekOf } from '../domain/madrid-day.js';
+import { addDays, businessDay, madridDay, weekOf } from '../domain/madrid-day.js';
 import { withStock, type PrepItem, type Stock } from '../domain/prep-stock.js';
 import type { EventDraft } from '../infrastructure/platform-clients.js';
 import {
@@ -125,7 +125,7 @@ export function createForecastService(deps: ForecastDeps) {
 
     /** The stored forecast of tomorrow, compared with the stock of now. */
     async view(): Promise<ForecastView> {
-      const day = addDays(madridDay(now()), 1);
+      const day = addDays(businessDay(now()), 1);
       const forecast = await findForecast(pool, venueId, day);
       if (!forecast) return { generated_at: null, week: [], day, items: [] };
       const stock = await stockNow();
@@ -138,7 +138,7 @@ export function createForecastService(deps: ForecastDeps) {
     },
 
     async forecastTomorrow() {
-      const today = madridDay(now());
+      const today = businessDay(now());
       const day = addDays(today, 1);
       const days = weekOf(day);
       const sales = await deps.readSales(addDays(String(days[0]), -LEARNED_DAYS), addDays(today, -1));
