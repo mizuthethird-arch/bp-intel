@@ -27,17 +27,18 @@ export interface WeatherSettings {
 }
 
 async function getJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) throw new Error(`weather answered ${String(response.status)}`);
   return response.json();
 }
 
-/** Reads the daily forecast of a municipality from AEMET: the first answer links to the data. */
+/** Reads the daily forecast of a municipality from AEMET: the first answer links to the data, on the same origin. */
 export function createWeatherProvider({ url, municipality, apiKey }: WeatherSettings): WeatherProvider {
   return {
     async forecast() {
       const path = `/opendata/api/prediccion/especifica/municipio/diaria/${municipality}`;
       const { datos } = linkSchema.parse(await getJson(url + path, { api_key: apiKey }));
+      if (new URL(datos).origin !== new URL(url).origin) throw new Error('weather linked to another address');
       const [municipalityForecast] = forecastSchema.parse(await getJson(datos));
       return (municipalityForecast?.prediccion.dia ?? []).map((day) => ({
         day: day.fecha.slice(0, 10),
